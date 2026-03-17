@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Clasificador de Imágenes</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+</head>
+<body class="container mt-5">
+  <h2 class="mb-4">📷 Clasificador de Imágenes</h2>
+
+  <div class="mb-3">
+    <label class="form-label">Selecciona una imagen</label>
+    <input type="file" id="fileInput" class="form-control" accept="image/*" onchange="previewImagen()">
+  </div>
+
+  <div id="previewContainer" class="mb-3" style="display:none;">
+    <label class="form-label">Vista previa:</label><br>
+    <img id="previewImg" src="" alt="Preview" style="max-width: 400px; max-height: 300px; border-radius: 8px; border: 1px solid #dee2e6;">
+  </div>
+
+  <button class="btn btn-primary" onclick="clasificar()">Clasificar y Guardar</button>
+
+  <div id="resultado" class="mt-4"></div>
+
+  <script>
+    const LAMBDA_URL = 'https://vrkt2gfbyufj3zw6254xyhyn6q0fyzhx.lambda-url.us-east-1.on.aws/';
+    const BACKEND_URL = 'http://CLASIFICADOR-IMAGENES-env.eba-w9f38yzp.us-east-1.elasticbeanstalk.com/api/imagenes/';
+
+    function previewImagen() {
+      const file = document.getElementById('fileInput').files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        document.getElementById('previewImg').src = e.target.result;
+        document.getElementById('previewContainer').style.display = 'block';
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function resizeImage(dataUrl, maxSize) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = function() {
+          const canvas = document.createElement('canvas');
+          let w = img.width, h = img.height;
+          if (w > maxSize || h > maxSize) {
+            if (w > h) { h = h * maxSize / w; w = maxSize; }
+            else { w = w * maxSize / h; h = maxSize; }
+          }
+          canvas.width = w;
+          canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', 0.7).split(',')[1]);
+        };
+        img.src = dataUrl;
+      });
+    }
+
+    async function clasificar() {
+      const file = document.getElementById('fileInput').files[0];
+      if (!file) { alert('Selecciona una imagen primero'); return; }
+
+      document.getElementById('resultado').innerHTML = '<div class="alert alert-info">⏳ Clasificando imagen...</div>';
+
+      const reader = new FileReader();
+      reader.onload = async function(e) {
+        const base64 = await resizeImage(e.target.result, 800);
+
+        try {
+          const lambdaRes = await fetch(LAMBDA_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              filename: file.name,
+              image_base64: base64,
+              backend_url: BACKEND_URL
+            })
+          });
+
+          const lambdaData = await lambdaRes.json();
+
+          let body;
+          if (typeof lambdaData.body === 'string') {
+            body = JSON.parse(lambdaData.body);
+          } else if (lambdaData.tipo_detectado) {
+            body = lambdaData;
+          } else {
+            body = lambdaData.body;
+          }
+
+          const formData = new FormData();
+          formData.append('nombre', file.name);
+          formData.append('tipo_detectado', body.tipo_detectado);
+          formData.append('descripcion', body.descripcion);
+          formData.append('archivo', file);
+
+          await fetch(BACKEND_URL, { method: 'POST', body: formData });
+
+          document.getElementById('resultado').innerHTML = `
+            <div class="alert alert-success">
+              <h5>✅ Imagen clasificada y guardada</h5>
+              <b>Archivo:</b> ${file.name}<br>
+              <b>Tipo detectado:</b> ${body.tipo_detectado}<br>
+              <b>Descripción:</b> ${body.descripcion}
+            </div>`;
+
+        } catch(err) {
+          document.getElementById('resultado').innerHTML = `
+            <div class="alert alert-danger">❌ Error: ${err.message}</div>`;
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+  </script>
+</body>
+</html>
